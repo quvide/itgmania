@@ -4,11 +4,17 @@
 #include <exception>
 #include <string>
 
+#include <libparity/libparity.h>
+
 #include "NoteData.h"
 #include "RageLog.h"
 #include "TimingData.h"
 #include "global.h"
-#include "libparity.h"
+
+// Tech counts and annotations land in the song cache.
+static_assert(
+    parity::ENGINE_VERSION == 1,
+    "libparity output changed: bump FILE_CACHE_VERSION and this check");
 
 namespace LibParityAdapter {
 
@@ -100,10 +106,6 @@ TechCountsCategory ToCategory(int tech) {
   }
 }
 
-std::string LabelKey(double beat, int col) {
-  return parity::toFixed3(beat) + "-" + std::to_string(col);
-}
-
 }  // namespace
 
 bool SupportsStepsType(StepsType st) {
@@ -128,18 +130,9 @@ bool Analyze(
   const parity::StageLayout* layout = parity::getStageLayout(layoutName);
 
   const parity::Notedata notes = ToNotedata(noteData, timing);
-  if (notes.empty()) {
-    return false;
-  }
-  double lastBeat = 0;
-  for (const parity::NotedataEntry& n : notes) {
-    lastBeat = std::max(lastBeat, n.beat + n.hold);
-  }
-
-  parity::ParityInternals engine(layoutName);
-  std::optional<parity::ParityComputeData> result;
+  std::optional<parity::ParityAnalysis> result;
   try {
-    result = engine.computeBatch(-1, lastBeat + 4, notes);
+    result = parity::analyze(layoutName, notes);
   } catch (const std::exception& e) {
     LOG->Warn("libparity failed: %s", e.what());
     return false;
@@ -148,36 +141,29 @@ bool Analyze(
     return false;
   }
 
-  const std::vector<parity::Row>& rows = engine.notedataRows;
-  std::vector<NoteAnnotation> rowAnnotations;
-  rowAnnotations.reserve(rows.size());
-  for (size_t i = 0; i < rows.size(); i++) {
-    const parity::Row& row = rows[i];
-    NoteAnnotation ann;
-    ann.beat = static_cast<float>(row.beat);
-    ann.whereTheFeetAre.assign(NUM_Foot, NOTE_ANNOTATION_NO_COLUMN);
-
-    bool upNote = false;
-    bool downNote = false;
-    for (int col = 0; col < layout->columnCount; col++) {
-      const parity::NotedataEntry* note = row.notes[col];
-      if (note == nullptr) {
-        continue;
-      }
-      auto label = result->parityLabels.find(LabelKey(note->beat, col));
-      if (label == result->parityLabels.end() ||
-          label->second == parity::Foot::NONE) {
-        continue;
-      }
-      ann.whereTheFeetAre[label->second] = static_cast<int8_t>(col);
-      upNote |= parity::includes(layout->upArrows, col);
-      downNote |= parity::includes(layout->downArrows, col);
+  std::vector<NoteAnnotation> rowAnnotations(result->rows.size());
+  std::vector<bool> upNote(result->rows.size()), downNote(result->rows.size());
+  for (size_t i = 0; i < rowAnnotations.size(); i++) {
+    rowAnnotations[i].beat = static_cast<float>(result->rows[i].beat);
+    rowAnnotations[i].whereTheFeetAre.assign(
+        NUM_Foot, NOTE_ANNOTATION_NO_COLUMN);
+  }
+  for (size_t n = 0; n < notes.size(); n++) {
+    const int row = result->noteRows[n];
+    if (row < 0 || result->feet[n] == parity::Foot::NONE) {
+      continue;
     }
+    const int col = notes[n].col;
+    rowAnnotations[row].whereTheFeetAre[result->feet[n]] =
+        static_cast<int8_t>(col);
+    upNote[row] = upNote[row] || parity::includes(layout->upArrows, col);
+    downNote[row] = downNote[row] || parity::includes(layout->downArrows, col);
+  }
 
-    const uint32_t techs =
-        i < result->techRows.size() ? result->techRows[i] : 0;
+  for (size_t i = 0; i < rowAnnotations.size(); i++) {
+    NoteAnnotation& ann = rowAnnotations[i];
     for (int t = 0; t < parity::TechCategoryCount; t++) {
-      if (!(techs >> t & 1)) {
+      if (!(result->rows[i].techs >> t & 1)) {
         continue;
       }
       const TechCountsCategory cat = ToCategory(t);
@@ -186,10 +172,10 @@ bool Analyze(
       }
       ann.tech.push_back(cat);
       if (cat == TechCountsCategory_Footswitches) {
-        if (upNote) {
+        if (upNote[i]) {
           ann.tech.push_back(TechCountsCategory_UpFootswitches);
         }
-        if (downNote) {
+        if (downNote[i]) {
           ann.tech.push_back(TechCountsCategory_DownFootswitches);
         }
       }
@@ -197,7 +183,6 @@ bool Analyze(
     for (TechCountsCategory cat : ann.tech) {
       out[cat] += 1;
     }
-    rowAnnotations.push_back(std::move(ann));
   }
   annotations = std::move(rowAnnotations);
   return true;
