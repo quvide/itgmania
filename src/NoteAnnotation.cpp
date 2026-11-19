@@ -4,7 +4,20 @@
 #include <cstring>
 #include <sstream>
 
+#include "EnumHelper.h"
+#include "LocalizedString.h"
+#include "LuaBinding.h"
+#include "RageLog.h"
+#include "global.h"
 #include "mbedtls/base64.h"
+
+static const char* FootNames[] = {
+    "None", "LeftHeel", "LeftToe", "RightHeel", "RightToe"};
+XToString(Foot);
+XToLocalizedString(Foot);
+LuaFunction(
+    FootToLocalizedString, FootToLocalizedString(Enum::Check<Foot>(L, 1)));
+LuaXType(Foot);
 
 int base64_encode(const std::vector<uint8_t>& input, std::string& output) {
   size_t out_len = 0;

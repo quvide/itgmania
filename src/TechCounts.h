@@ -6,7 +6,6 @@
 
 #include "EnumHelper.h"
 #include "NoteAnnotation.h"
-#include "StepParityDatastructs.h"
 #include "TechCountsCategory.h"
 /** @brief Unknown radar values are given a default value. */
 #define TECHCOUNTS_VAL_UNKNOWN -1
@@ -47,15 +46,6 @@ struct TechCounts {
   void FromString(std::string sValues);
 
   void PushSelf(lua_State* L);
-  static void CalculateTechCountsFromRows(
-      const std::vector<StepParity::Row>& rows,
-      const StepParity::StageLayout* layout, TechCounts& out,
-      std::vector<NoteAnnotation>& annotations_out);
-
- private:
-  static bool isFootswitch(
-      int c, const StepParity::Row& currentRow,
-      const StepParity::Row& previousRow, float elapsedTime);
 };
 
 #endif
