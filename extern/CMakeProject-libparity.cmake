@@ -3,5 +3,5 @@ set(LIBPARITY_CPP_DIR "${SM_EXTERN_DIR}/libparity/ports/cpp"
 
 add_subdirectory("${LIBPARITY_CPP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/libparity")
 
-set_property(TARGET "parity" PROPERTY FOLDER "External Libraries")
-disable_project_warnings("parity")
+set_property(TARGET "libparity" PROPERTY FOLDER "External Libraries")
+disable_project_warnings("libparity")
