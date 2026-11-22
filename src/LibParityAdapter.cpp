@@ -13,7 +13,7 @@
 
 // Tech counts and annotations land in the song cache.
 static_assert(
-    parity::ENGINE_VERSION == 1,
+    parity::ENGINE_VERSION == 2,
     "libparity output changed: bump FILE_CACHE_VERSION and this check");
 
 namespace LibParityAdapter {
@@ -127,7 +127,11 @@ bool Analyze(
   if (layoutName == nullptr) {
     return false;
   }
-  const parity::StageLayout* layout = parity::getStageLayout(layoutName);
+  // nullptr for steps types libparity does not support (dance-double)
+  const parity::StageLayout* layout = parity::stageLayout(layoutName);
+  if (layout == nullptr) {
+    return false;
+  }
 
   const parity::Notedata notes = ToNotedata(noteData, timing);
   std::optional<parity::ParityAnalysis> result;
