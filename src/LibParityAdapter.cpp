@@ -72,7 +72,7 @@ parity::Notedata ToNotedata(const NoteData& in, const TimingData& timing) {
     e.second = timing.GetElapsedTimeFromBeatNoOffset(NoteRowToBeat(row));
     e.warped = timing.IsWarpAtRow(row);
     e.fake = e.type == parity::NoteType::Fake || timing.IsFakeAtRow(row);
-    if (parity::isHoldNote(e)) {
+    if (it->type == TapNoteType_HoldHead) {
       e.hold = static_cast<double>(it->iDuration) / ROWS_PER_BEAT;
     }
     notes.push_back(std::move(e));
@@ -160,8 +160,12 @@ bool Analyze(
     const int col = notes[n].col;
     rowAnnotations[row].whereTheFeetAre[result->feet[n]] =
         static_cast<int8_t>(col);
-    upNote[row] = upNote[row] || parity::includes(layout->upArrows, col);
-    downNote[row] = downNote[row] || parity::includes(layout->downArrows, col);
+    upNote[row] = upNote[row] || std::find(layout->upArrows.begin(),
+                                           layout->upArrows.end(),
+                                           col) != layout->upArrows.end();
+    downNote[row] = downNote[row] || std::find(layout->downArrows.begin(),
+                                               layout->downArrows.end(),
+                                               col) != layout->downArrows.end();
   }
 
   for (size_t i = 0; i < rowAnnotations.size(); i++) {
