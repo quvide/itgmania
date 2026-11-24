@@ -13,7 +13,7 @@
 
 // Tech counts and annotations land in the song cache.
 static_assert(
-    parity::ENGINE_VERSION == 2,
+    parity::ENGINE_VERSION == 1,
     "libparity output changed: bump FILE_CACHE_VERSION and this check");
 
 namespace LibParityAdapter {
@@ -86,7 +86,7 @@ parity::Notedata ToNotedata(const NoteData& in, const TimingData& timing) {
 }
 
 // parity::TechCategory -> TechCountsCategory; Invalid for libparity techs
-// ITGmania has no category for (HS, JU, BT, SJ, KS).
+// ITGmania has no category for (HS, JU, BT, SJ, KS, LX, MD).
 TechCountsCategory ToCategory(int tech) {
   switch (tech) {
     case parity::Crossovers:
