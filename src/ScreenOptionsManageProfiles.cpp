@@ -27,9 +27,6 @@
 #include "ScreenTextEntry.h"
 #include "global.h"
 
-static LocalizedString NEW_PROFILE_DEFAULT_NAME(
-    "ScreenOptionsManageProfiles", "NewProfileDefaultName");
-
 #define SHOW_CREATE_NEW (!PROFILEMAN->FixedProfiles())
 
 AutoScreenMessage(SM_BackFromEnterNameForNew);
@@ -423,22 +420,8 @@ void ScreenOptionsManageProfiles::ProcessMenuStart(const InputEventPlus&) {
 
   if (SHOW_CREATE_NEW && iCurRow == 0)  // "create new"
   {
-    std::vector<std::string> vsUsedNames;
-    PROFILEMAN->GetLocalProfileDisplayNames(vsUsedNames);
-
-    std::string sPotentialName;
-    for (int i = 1; i < 1000; i++) {
-      sPotentialName =
-          ssprintf("%s%04d", NEW_PROFILE_DEFAULT_NAME.GetValue().c_str(), i);
-      bool bNameIsUsed =
-          find(vsUsedNames.begin(), vsUsedNames.end(), sPotentialName) !=
-          vsUsedNames.end();
-      if (!bNameIsUsed) {
-        break;
-      }
-    }
     ScreenTextEntry::TextEntry(
-        SM_BackFromEnterNameForNew, ENTER_PROFILE_NAME, sPotentialName,
+        SM_BackFromEnterNameForNew, ENTER_PROFILE_NAME, "",
         PROFILE_MAX_DISPLAY_NAME_LENGTH, ValidateLocalProfileName, nullptr,
         nullptr, false, ValidateAppendProfileName);
   } else if (row.GetRowType() == OptionRow::RowType_Exit) {
