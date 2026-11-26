@@ -265,7 +265,11 @@ bool ScreenTextEntry::Input(const InputEventPlus& input) {
     }
   }
 
-  return ScreenWithMenuElements::Input(input) || bHandled;
+  // A typed character must not also trigger a menu button bound to that key.
+  if (bHandled) {
+    return true;
+  }
+  return ScreenWithMenuElements::Input(input);
 }
 
 void ScreenTextEntry::TryAppendToAnswer(std::string s) {
