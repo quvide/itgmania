@@ -1,8 +1,12 @@
 #include "LibParityAdapter.h"
 
 #include <algorithm>
+#include <cmath>
+#include <condition_variable>
+#include <deque>
 #include <exception>
 #include <string>
+#include <thread>
 
 #include <libparity/libparity.h>
 
@@ -106,13 +110,103 @@ TechCountsCategory ToCategory(int tech) {
   }
 }
 
-NoteAnnotation MineAnnotation(const parity::AnalysisMineRow& row) {
-  NoteAnnotation ann;
-  ann.beat = static_cast<float>(row.beat);
-  ann.whereTheFeetAre.assign(NUM_Foot, NOTE_ANNOTATION_NO_COLUMN);
-  ann.parityTechs = static_cast<uint16_t>(row.techs);
-  return ann;
+struct TechProfileJob {
+  std::weak_ptr<TechProfile> profile;
+  const char* layoutName;
+  parity::Notedata notes;
+};
+
+void FillTechProfile(TechProfileJob& job) {
+  std::optional<parity::ParityAnalysis> result;
+  try {
+    result = parity::analyze(job.layoutName, job.notes);
+  } catch (const std::exception& e) {
+    LOG->Warn("libparity failed: %s", e.what());
+  }
+  std::vector<std::vector<std::pair<int, int>>> bins(parity::TechCategoryCount);
+  auto add = [&](double beat, uint32_t techs) {
+    const int measure = static_cast<int>(std::floor(beat / 4));
+    for (int t = 0; t < parity::TechCategoryCount; t++) {
+      if (!(techs >> t & 1)) {
+        continue;
+      }
+      if (bins[t].empty() || bins[t].back().first != measure) {
+        bins[t].emplace_back(measure, 0);
+      }
+      bins[t].back().second++;
+    }
+  };
+  if (result) {
+    // rows and mine rows are each in beat order; merge them so bins stay sorted
+    size_t mine = 0;
+    for (const parity::AnalysisRow& row : result->rows) {
+      for (; mine < result->mineRows.size() &&
+             result->mineRows[mine].beat < row.beat;
+           mine++) {
+        add(result->mineRows[mine].beat, result->mineRows[mine].techs);
+      }
+      add(row.beat, row.techs);
+    }
+    for (; mine < result->mineRows.size(); mine++) {
+      add(result->mineRows[mine].beat, result->mineRows[mine].techs);
+    }
+  }
+  if (std::shared_ptr<TechProfile> profile = job.profile.lock()) {
+    std::lock_guard<std::mutex> lock(profile->mutex);
+    profile->bins = std::move(bins);
+    profile->state = result ? TechProfile::Ready : TechProfile::Failed;
+  }
 }
+
+// One thread, started on first use; at exit it finishes the chart it is on.
+class TechProfileWorker {
+ public:
+  ~TechProfileWorker() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop_ = true;
+      jobs_.clear();
+    }
+    wake_.notify_all();
+    if (thread_.joinable()) {
+      thread_.join();
+    }
+  }
+
+  void Push(TechProfileJob job) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!thread_.joinable()) {
+      thread_ = std::thread([this] { Run(); });
+    }
+    jobs_.push_back(std::move(job));
+    wake_.notify_one();
+  }
+
+ private:
+  void Run() {
+    for (;;) {
+      TechProfileJob job;
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        wake_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
+        if (stop_) {
+          return;
+        }
+        job = std::move(jobs_.back());
+        jobs_.pop_back();
+      }
+      if (!job.profile.expired()) {
+        FillTechProfile(job);
+      }
+    }
+  }
+
+  std::mutex mutex_;
+  std::condition_variable wake_;
+  std::deque<TechProfileJob> jobs_;
+  bool stop_ = false;
+  std::thread thread_;
+};
 
 }  // namespace
 
@@ -120,6 +214,19 @@ const char* TechCode(int tech) {
   return tech >= 0 && tech < parity::TechCategoryCount
              ? parity::TECH_INFO[tech].code
              : nullptr;
+}
+
+std::shared_ptr<TechProfile> QueueTechProfile(
+    const NoteData& noteData, const TimingData& timing) {
+  auto profile = std::make_shared<TechProfile>();
+  const char* layoutName = LayoutName(noteData.GetNumTracks());
+  if (layoutName == nullptr || parity::stageLayout(layoutName) == nullptr) {
+    profile->state = TechProfile::Failed;
+    return profile;
+  }
+  static TechProfileWorker worker;
+  worker.Push({profile, layoutName, ToNotedata(noteData, timing)});
+  return profile;
 }
 
 bool SupportsStepsType(StepsType st) {
@@ -182,11 +289,8 @@ bool Analyze(
                                                col) != layout->downArrows.end();
   }
 
-  static_assert(
-      parity::TechCategoryCount <= 16, "NoteAnnotation::parityTechs is 16 bits");
   for (size_t i = 0; i < rowAnnotations.size(); i++) {
     NoteAnnotation& ann = rowAnnotations[i];
-    ann.parityTechs = static_cast<uint16_t>(result->rows[i].techs);
     for (int t = 0; t < parity::TechCategoryCount; t++) {
       if (!(result->rows[i].techs >> t & 1)) {
         continue;
@@ -209,22 +313,7 @@ bool Analyze(
       out[cat] += 1;
     }
   }
-  // Mine-only rows go in between by beat, without feet.
-  std::vector<NoteAnnotation> merged;
-  merged.reserve(rowAnnotations.size() + result->mineRows.size());
-  size_t mine = 0;
-  for (NoteAnnotation& ann : rowAnnotations) {
-    for (; mine < result->mineRows.size() &&
-           result->mineRows[mine].beat < ann.beat;
-         mine++) {
-      merged.push_back(MineAnnotation(result->mineRows[mine]));
-    }
-    merged.push_back(std::move(ann));
-  }
-  for (; mine < result->mineRows.size(); mine++) {
-    merged.push_back(MineAnnotation(result->mineRows[mine]));
-  }
-  annotations = std::move(merged);
+  annotations = std::move(rowAnnotations);
   return true;
 }
 

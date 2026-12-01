@@ -14,9 +14,7 @@
 #include "Steps.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
-#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -185,6 +183,37 @@ void Steps::SetNoteData(const NoteData& noteDataNew) {
 
   m_sNoteDataCompressed = std::string();
   m_iHash = 0;
+  for (auto& profile : m_TechProfiles) {
+    profile.reset();
+  }
+}
+
+std::shared_ptr<LibParityAdapter::TechProfile> Steps::GetTechProfile(
+    PlayerNumber pn, bool queue) const {
+  if (!LibParityAdapter::SupportsStepsType(m_StepsType)) {
+    return nullptr;
+  }
+  if (m_TechProfiles[PLAYER_1] == nullptr && queue) {
+    const bool wasFilled = m_bNoteDataIsFilled;
+    NoteData noteData;
+    GetNoteData(noteData);
+    if (!wasFilled) {
+      Compress();
+    }
+    std::vector<NoteData> split;
+    if (NoteDataUtil::SplitCompositeOrStackedNoteData(
+            noteData, split, m_StepsType)) {
+      FOREACH_PlayerNumber(p) {
+        m_TechProfiles[p] =
+            LibParityAdapter::QueueTechProfile(split[p], *GetTimingData());
+      }
+    } else {
+      m_TechProfiles[PLAYER_1] =
+          LibParityAdapter::QueueTechProfile(noteData, *GetTimingData());
+    }
+  }
+  return m_TechProfiles[pn] != nullptr ? m_TechProfiles[pn]
+                                       : m_TechProfiles[PLAYER_1];
 }
 
 void Steps::GetNoteData(NoteData& noteDataOut) const {
@@ -293,7 +322,8 @@ void Steps::CalculateStepStats(float fMusicLengthSeconds) {
   NoteData tempNoteData;
   this->GetNoteData(tempNoteData);
   this->CalculateRadarValues(fMusicLengthSeconds, tempNoteData);
-  this->CalculateTechCounts(tempNoteData);
+  // Tech is analyzed on request (GetTechProfile): libparity over every chart
+  // would make building the song cache too slow.
   this->CalculateMeasureInfo(tempNoteData);
   this->CalculateGrooveStatsHash(tempNoteData);
 }
@@ -1159,54 +1189,53 @@ class LunaSteps : public Luna<Steps> {
       }
       lua_settable(L, -3);
 
-      // libparity tech codes, including those with no TechCountsCategory
-      lua_createtable(L, 0, 0);
-      int codeIndex = 1;
-      for (int t = 0; rows[i].parityTechs >> t; t++) {
-        const char* code = LibParityAdapter::TechCode(t);
-        if (rows[i].parityTechs >> t & 1 && code != nullptr) {
-          lua_pushstring(L, code);
-          lua_rawseti(L, -2, codeIndex++);
-        }
-      }
-      lua_setfield(L, -2, "techCodes");
-
       lua_rawseti(L, -2, i + 1);
     }
     return 1;
   }
 
-  // { [code] = { {measure, occurrences}, ... } }: libparity tech codes ("XO"),
-  // measures 1-based (measure 1 starts at beat 0) and ascending, measures
-  // without the tech left out. Empty when the chart wasn't analyzed.
+  // GetTechProfile(pn, queue = true): { [code] = { {measure, occurrences},
+  // ... } } with libparity tech codes ("XO"), measures 1-based (measure 1
+  // starts at beat 0) and ascending, measures without the tech left out.
+  // Charts are analyzed in the background on first request: nil until then
+  // (and without queue = false, nothing is requested). Empty when the chart
+  // can't be analyzed.
   static int GetTechProfile(T* p, lua_State* L) {
     PlayerNumber pn = PLAYER_1;
     if (!lua_isnoneornil(L, 1)) {
       pn = Enum::Check<PlayerNumber>(L, 1);
     }
-    std::map<int, std::map<int, int>> bins;
-    for (const NoteAnnotation& row : p->GetNoteAnnotations(pn)) {
-      for (int t = 0; row.parityTechs >> t; t++) {
-        if (row.parityTechs >> t & 1) {
-          bins[t][static_cast<int>(std::floor(row.beat / 4)) + 1]++;
-        }
+    const bool queue = lua_isnoneornil(L, 2) || lua_toboolean(L, 2);
+    std::shared_ptr<LibParityAdapter::TechProfile> profile =
+        p->GetTechProfile(pn, queue);
+    if (profile == nullptr) {
+      if (LibParityAdapter::SupportsStepsType(p->m_StepsType)) {
+        lua_pushnil(L);
+      } else {
+        lua_newtable(L);
       }
+      return 1;
     }
-    lua_createtable(L, 0, static_cast<int>(bins.size()));
-    for (const auto& [tech, measures] : bins) {
-      const char* code = LibParityAdapter::TechCode(tech);
-      if (code == nullptr) {
+    std::lock_guard<std::mutex> lock(profile->mutex);
+    if (profile->state == LibParityAdapter::TechProfile::Queued) {
+      lua_pushnil(L);
+      return 1;
+    }
+    lua_newtable(L);
+    for (size_t tech = 0; tech < profile->bins.size(); tech++) {
+      const char* code = LibParityAdapter::TechCode(static_cast<int>(tech));
+      if (code == nullptr || profile->bins[tech].empty()) {
         continue;
       }
-      lua_createtable(L, static_cast<int>(measures.size()), 0);
-      int i = 1;
-      for (const auto& [measure, count] : measures) {
+      const auto& bins = profile->bins[tech];
+      lua_createtable(L, static_cast<int>(bins.size()), 0);
+      for (size_t i = 0; i < bins.size(); i++) {
         lua_createtable(L, 2, 0);
-        lua_pushinteger(L, measure);
+        lua_pushinteger(L, bins[i].first + 1);
         lua_rawseti(L, -2, 1);
-        lua_pushinteger(L, count);
+        lua_pushinteger(L, bins[i].second);
         lua_rawseti(L, -2, 2);
-        lua_rawseti(L, -2, i++);
+        lua_rawseti(L, -2, static_cast<int>(i) + 1);
       }
       lua_setfield(L, -2, code);
     }

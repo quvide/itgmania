@@ -1,6 +1,7 @@
 #ifndef STEPS_H
 #define STEPS_H
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,10 @@
 #include "RageUtil_AutoPtr.h"
 #include "TechCounts.h"
 #include "TimingData.h"
+
+namespace LibParityAdapter {
+struct TechProfile;
+}
 
 class Profile;
 class NoteData;
@@ -214,6 +219,10 @@ class Steps {
       float fMusicLengthSeconds, const NoteData& noteData);
 
   void CalculateTechCounts(const NoteData& noteData);
+  // nullptr for steps types libparity doesn't analyze, and with queue = false
+  // when nothing has asked for it yet; otherwise filled in in the background.
+  std::shared_ptr<LibParityAdapter::TechProfile> GetTechProfile(
+      PlayerNumber pn, bool queue) const;
   const TechCounts& GetTechCounts(PlayerNumber pn) const {
     return Real()->m_TechCounts[pn];
   }
@@ -336,6 +345,9 @@ class Steps {
 
   /** @brief The tech stats used for each player */
   TechCounts m_TechCounts[NUM_PLAYERS];
+  // [PLAYER_1] only unless the chart is split per player
+  mutable std::shared_ptr<LibParityAdapter::TechProfile>
+      m_TechProfiles[NUM_PLAYERS];
 
   std::vector<std::vector<float>> m_NpsPerMeasure;
   std::vector<std::vector<int>> m_NotesPerMeasure;

@@ -27,8 +27,6 @@ struct NoteAnnotation {
   // indexed by Foot, NUM_Foot entries
   std::vector<int8_t> whereTheFeetAre;
   std::vector<TechCountsCategory> tech;
-  // a bit per libparity TechCategory; mine-only rows (MD) carry only these
-  uint16_t parityTechs = 0;
 
   static void FromString(
       const std::string& input, std::vector<NoteAnnotation>& out);
