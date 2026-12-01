@@ -14,7 +14,9 @@
 #include "Steps.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -1157,7 +1159,56 @@ class LunaSteps : public Luna<Steps> {
       }
       lua_settable(L, -3);
 
+      // libparity tech codes, including those with no TechCountsCategory
+      lua_createtable(L, 0, 0);
+      int codeIndex = 1;
+      for (int t = 0; rows[i].parityTechs >> t; t++) {
+        const char* code = LibParityAdapter::TechCode(t);
+        if (rows[i].parityTechs >> t & 1 && code != nullptr) {
+          lua_pushstring(L, code);
+          lua_rawseti(L, -2, codeIndex++);
+        }
+      }
+      lua_setfield(L, -2, "techCodes");
+
       lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+  }
+
+  // { [code] = { {measure, occurrences}, ... } }: libparity tech codes ("XO"),
+  // measures 1-based (measure 1 starts at beat 0) and ascending, measures
+  // without the tech left out. Empty when the chart wasn't analyzed.
+  static int GetTechProfile(T* p, lua_State* L) {
+    PlayerNumber pn = PLAYER_1;
+    if (!lua_isnoneornil(L, 1)) {
+      pn = Enum::Check<PlayerNumber>(L, 1);
+    }
+    std::map<int, std::map<int, int>> bins;
+    for (const NoteAnnotation& row : p->GetNoteAnnotations(pn)) {
+      for (int t = 0; row.parityTechs >> t; t++) {
+        if (row.parityTechs >> t & 1) {
+          bins[t][static_cast<int>(std::floor(row.beat / 4)) + 1]++;
+        }
+      }
+    }
+    lua_createtable(L, 0, static_cast<int>(bins.size()));
+    for (const auto& [tech, measures] : bins) {
+      const char* code = LibParityAdapter::TechCode(tech);
+      if (code == nullptr) {
+        continue;
+      }
+      lua_createtable(L, static_cast<int>(measures.size()), 0);
+      int i = 1;
+      for (const auto& [measure, count] : measures) {
+        lua_createtable(L, 2, 0);
+        lua_pushinteger(L, measure);
+        lua_rawseti(L, -2, 1);
+        lua_pushinteger(L, count);
+        lua_rawseti(L, -2, 2);
+        lua_rawseti(L, -2, i++);
+      }
+      lua_setfield(L, -2, code);
     }
     return 1;
   }
@@ -1199,6 +1250,7 @@ class LunaSteps : public Luna<Steps> {
     ADD_METHOD(GetGrooveStatsHash);
     ADD_METHOD(GetGrooveStatsHashVersion);
     ADD_METHOD(GetNoteAnnotations);
+    ADD_METHOD(GetTechProfile);
   }
 };
 

@@ -17,6 +17,10 @@ namespace LibParityAdapter {
 
 bool SupportsStepsType(StepsType st);
 
+// libparity's two-letter code of a NoteAnnotation::parityTechs bit ("XO"),
+// nullptr past the last one.
+const char* TechCode(int tech);
+
 // `out` must be zeroed by the caller. Returns false (and leaves `out` and
 // `annotations` untouched) when the chart can't be analyzed.
 bool Analyze(

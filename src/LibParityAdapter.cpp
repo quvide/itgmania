@@ -106,7 +106,21 @@ TechCountsCategory ToCategory(int tech) {
   }
 }
 
+NoteAnnotation MineAnnotation(const parity::AnalysisMineRow& row) {
+  NoteAnnotation ann;
+  ann.beat = static_cast<float>(row.beat);
+  ann.whereTheFeetAre.assign(NUM_Foot, NOTE_ANNOTATION_NO_COLUMN);
+  ann.parityTechs = static_cast<uint16_t>(row.techs);
+  return ann;
+}
+
 }  // namespace
+
+const char* TechCode(int tech) {
+  return tech >= 0 && tech < parity::TechCategoryCount
+             ? parity::TECH_INFO[tech].code
+             : nullptr;
+}
 
 bool SupportsStepsType(StepsType st) {
   switch (st) {
@@ -168,8 +182,11 @@ bool Analyze(
                                                col) != layout->downArrows.end();
   }
 
+  static_assert(
+      parity::TechCategoryCount <= 16, "NoteAnnotation::parityTechs is 16 bits");
   for (size_t i = 0; i < rowAnnotations.size(); i++) {
     NoteAnnotation& ann = rowAnnotations[i];
+    ann.parityTechs = static_cast<uint16_t>(result->rows[i].techs);
     for (int t = 0; t < parity::TechCategoryCount; t++) {
       if (!(result->rows[i].techs >> t & 1)) {
         continue;
@@ -192,7 +209,22 @@ bool Analyze(
       out[cat] += 1;
     }
   }
-  annotations = std::move(rowAnnotations);
+  // Mine-only rows go in between by beat, without feet.
+  std::vector<NoteAnnotation> merged;
+  merged.reserve(rowAnnotations.size() + result->mineRows.size());
+  size_t mine = 0;
+  for (NoteAnnotation& ann : rowAnnotations) {
+    for (; mine < result->mineRows.size() &&
+           result->mineRows[mine].beat < ann.beat;
+         mine++) {
+      merged.push_back(MineAnnotation(result->mineRows[mine]));
+    }
+    merged.push_back(std::move(ann));
+  }
+  for (; mine < result->mineRows.size(); mine++) {
+    merged.push_back(MineAnnotation(result->mineRows[mine]));
+  }
+  annotations = std::move(merged);
   return true;
 }
 
